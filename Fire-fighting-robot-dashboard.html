@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>FireBot Command Center</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet"/>
+<style>
+  :root {
+    --fire:     #ff4500;
+    --fire-glow:#ff6a00;
+    --ember:    #ffa500;
+    --safe:     #00ff9d;
+    --warn:     #ffcc00;
+    --steel:    #1a1f2e;
+    --panel:    #111827;
+    --border:   #2a3550;
+    --text:     #e0e8ff;
+    --dim:      #5a6a8a;
+    --online:   #00ff9d;
+    --offline:  #ff4040;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--panel);
+    color: var(--text);
+    font-family: 'Share Tech Mono', monospace;
+    min-height: 100vh;
+    overflow-x: hidden;
+    background-image:
+      radial-gradient(ellipse at 20% 0%, rgba(255,69,0,0.08) 0%, transparent 50%),
+      radial-gradient(ellipse at 80% 100%, rgba(0,80,180,0.08) 0%, transparent 50%),
+      repeating-linear-gradient(0deg, transparent, transparent 39px, rgba(42,53,80,0.3) 39px, rgba(42,53,80,0.3) 40px),
+      repeating-linear-gradient(90deg, transparent, transparent 39px, rgba(42,53,80,0.3) 39px, rgba(42,53,80,0.3) 40px);
+  }
+
+  /* ── Header ── */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 28px;
+    background: rgba(17,24,39,0.95);
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 2px 30px rgba(255,69,0,0.15);
+    position: sticky; top: 0; z-index: 100;
+  }
+  .logo {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 1.4rem; font-weight: 900;
+    letter-spacing: 3px;
+    color: var(--fire);
+    text-shadow: 0 0 20px rgba(255,69,0,0.6);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .logo-icon { font-size: 1.8rem; animation: flicker 2s infinite; }
+  @keyframes flicker {
+    0%,100%{opacity:1} 50%{opacity:0.75} 60%{opacity:1} 80%{opacity:0.8}
+  }
+  .conn-status {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 0.78rem; letter-spacing: 1px;
+  }
+  .status-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--offline);
+    box-shadow: 0 0 8px var(--offline);
+    transition: all 0.3s;
+  }
+  .status-dot.online { background: var(--online); box-shadow: 0 0 10px var(--online); animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{box-shadow:0 0 8px var(--online)} 50%{box-shadow:0 0 18px var(--online)} }
+
+  /* ── Mode Toggle ── */
+  .mode-bar {
+    display: flex; align-items: center; justify-content: center; gap: 0;
+    padding: 14px; gap: 2px;
+  }
+  .mode-btn {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 0.85rem; font-weight: 700; letter-spacing: 2px;
+    padding: 10px 40px;
+    border: 1px solid var(--border);
+    background: var(--steel);
+    color: var(--dim);
+    cursor: pointer; transition: all 0.2s;
+    clip-path: polygon(8px 0%, 100% 0%, calc(100% - 8px) 100%, 0% 100%);
+  }
+  .mode-btn:first-child { margin-right: -8px; }
+  .mode-btn.active {
+    background: var(--fire);
+    color: #fff;
+    box-shadow: 0 0 20px rgba(255,69,0,0.5);
+    border-color: var(--fire);
+  }
+  .mode-btn:hover:not(.active) { background: rgba(255,69,0,0.15); color: var(--text); }
+
+  /* ── Main Grid ── */
+  .main-grid {
+    display: grid;
+    grid-template-columns: 300px 1fr 300px;
+    grid-template-rows: auto auto;
+    gap: 14px;
+    padding: 14px 20px;
+    max-width: 1400px; margin: 0 auto;
+  }
+
+  /* ── Panel ── */
+  .panel {
+    background: rgba(17,24,39,0.9);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 16px;
+    position: relative;
+    overflow: hidden;
+  }
+  .panel::before {
+    content: ''; position: absolute;
+    top: 0; left: 0; right: 0; height: 2px;
+    background: linear-gradient(90deg, var(--fire), var(--ember), transparent);
+  }
+  .panel-title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 0.65rem; font-weight: 700; letter-spacing: 3px;
+    color: var(--fire); margin-bottom: 14px;
+    text-transform: uppercase;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .panel-title::after {
+    content: ''; flex: 1; height: 1px;
+    background: linear-gradient(90deg, var(--border), transparent);
+  }
+
+  /* ── Telemetry Tiles ── */
+  .tele-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
+  .tele-tile {
+    background: var(--steel);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 10px;
+    text-align: center;
+    transition: border-color 0.3s;
+  }
+  .tele-tile.alert { border-color: var(--fire); box-shadow: 0 0 12px rgba(255,69,0,0.3); }
+  .tele-tile.warn  { border-color: var(--warn); }
+  .tele-tile .t-label { font-size: 0.6rem; letter-spacing: 2px; color: var(--dim); margin-bottom: 4px; }
+  .tele-tile .t-value {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 1.4rem; font-weight: 700; color: var(--text);
+    line-height: 1;
+  }
+  .tele-tile .t-value.hot { color: var(--fire); text-shadow: 0 0 10px rgba(255,69,0,0.5); }
+  .tele-tile .t-unit { font-size: 0.6rem; color: var(--dim); margin-top: 2px; }
+
+  /* ── Radar / Scan Visual ── */
+  #radar-canvas {
+    display: block;
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: #0a0f1a;
+  }
+
+  /* ── Movement Display ── */
+  .movement-display {
+    background: var(--steel);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 14px;
+    text-align: center;
+    margin-bottom: 12px;
+  }
+  .movement-label { font-size: 0.6rem; letter-spacing: 2px; color: var(--dim); margin-bottom: 6px; }
+  .movement-value {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 1.1rem; font-weight: 700; color: var(--safe);
+    text-shadow: 0 0 10px rgba(0,255,157,0.4);
+  }
+
+  /* ── RC Remote ── */
+  .rc-panel { display: none; }
+  .rc-panel.visible { display: block; }
+
+  .dpad {
+    display: grid;
+    grid-template-columns: repeat(3, 56px);
+    grid-template-rows: repeat(3, 56px);
+    gap: 6px;
+    justify-content: center;
+    margin: 14px auto;
+  }
+  .dpad-btn {
+    background: var(--steel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-size: 1.3rem;
+    cursor: pointer;
+    transition: all 0.1s;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none;
+  }
+  .dpad-btn:hover  { background: rgba(255,69,0,0.2); border-color: var(--fire); }
+  .dpad-btn:active { background: var(--fire); transform: scale(0.95); }
+  .dpad-btn.stop {
+    background: rgba(255,69,0,0.15);
+    border-color: var(--fire);
+    font-size: 0.6rem; font-family: 'Orbitron', sans-serif; letter-spacing: 1px;
+  }
+  .dpad-spacer { background: transparent; border: none; pointer-events: none; }
+
+  /* ── Pump Controls ── */
+  .pump-row {
+    display: flex; gap: 10px; align-items: center;
+    margin-bottom: 12px;
+  }
+  .pump-btn {
+    flex: 1;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 0.7rem; font-weight: 700; letter-spacing: 2px;
+    padding: 11px 8px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    cursor: pointer;
+    transition: all 0.2s;
+    background: var(--steel);
+    color: var(--dim);
+  }
+  .pump-btn.active-on  { background: var(--fire); color: #fff; border-color: var(--fire); box-shadow: 0 0 16px rgba(255,69,0,0.5); }
+  .pump-btn.active-off { background: rgba(0,255,157,0.1); color: var(--safe); border-color: var(--safe); }
+  .pump-btn:hover { opacity: 0.85; }
+
+  /* ── Pump Aim Sliders ── */
+  .aim-section { margin-top: 10px; }
+  .aim-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .aim-label { font-size: 0.6rem; letter-spacing: 2px; color: var(--dim); width: 28px; }
+  .aim-slider {
+    flex: 1;
+    -webkit-appearance: none; appearance: none;
+    height: 4px; border-radius: 2px;
+    background: var(--steel);
+    outline: none; cursor: pointer;
+    border: 1px solid var(--border);
+  }
+  .aim-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: var(--fire);
+    box-shadow: 0 0 8px rgba(255,69,0,0.6);
+    cursor: pointer;
+  }
+  .aim-val { font-size: 0.75rem; color: var(--ember); width: 36px; text-align: right; }
+
+  /* ── Alert Log ── */
+  .alert-log {
+    background: var(--steel);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    height: 180px;
+    overflow-y: auto;
+    padding: 8px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .alert-entry {
+    padding: 5px 0;
+    border-bottom: 1px solid rgba(42,53,80,0.5);
+    font-size: 0.72rem;
+    display: flex; gap: 8px; align-items: flex-start;
+  }
+  .alert-entry:last-child { border-bottom: none; }
+  .alert-time { color: var(--dim); white-space: nowrap; font-size: 0.65rem; }
+  .alert-msg { color: var(--text); }
+  .alert-msg.fire { color: var(--fire); }
+  .alert-msg.gas  { color: var(--warn); }
+  .alert-msg.ok   { color: var(--safe); }
+  .alert-msg.info { color: var(--dim); }
+
+  /* ── Auto status panel ── */
+  .auto-status {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    margin-top: 10px;
+  }
+  .status-tile {
+    background: var(--steel); border: 1px solid var(--border);
+    border-radius: 3px; padding: 10px; text-align: center;
+  }
+  .status-tile .s-label { font-size: 0.58rem; letter-spacing: 2px; color: var(--dim); margin-bottom: 5px; }
+  .status-tile .s-val { font-family: 'Orbitron', sans-serif; font-size: 0.85rem; color: var(--safe); }
+
+  /* ── Responsive ── */
+  @media (max-width: 1000px) {
+    .main-grid { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 650px) {
+    .main-grid { grid-template-columns: 1fr; }
+    header { padding: 10px 14px; }
+    .logo { font-size: 1rem; }
+  }
+
+  /* ── Fire alert overlay ── */
+  .fire-overlay {
+    position: fixed; inset: 0; z-index: 200;
+    background: rgba(255,69,0,0.18);
+    pointer-events: none;
+    animation: fireFlash 0.5s ease-in-out 4;
+    display: none;
+  }
+  @keyframes fireFlash {
+    0%,100%{opacity:0} 50%{opacity:1}
+  }
+</style>
+</head>
+<body>
+
+<div class="fire-overlay" id="fireOverlay"></div>
+
+<!-- HEADER -->
+<header>
+  <div class="logo">
+    <span class="logo-icon">🔥</span>
+    FIREBOT <span style="color:var(--dim);font-weight:400;font-size:0.7rem;">COMMAND CENTER</span>
+  </div>
+  <div class="conn-status">
+    <div class="status-dot" id="mqttDot"></div>
+    <span id="mqttStatus">DISCONNECTED</span>
+  </div>
+</header>
+
+<!-- MODE BAR -->
+<div class="mode-bar">
+  <button class="mode-btn active" id="btnAuto" onclick="setMode('AUTO')">⟳ AUTO</button>
+  <button class="mode-btn" id="btnRC" onclick="setMode('RC')">🕹 RC CONTROL</button>
+</div>
+
+<!-- MAIN GRID -->
+<div class="main-grid">
+
+  <!-- LEFT: Telemetry -->
+  <div>
+    <div class="panel">
+      <div class="panel-title">📡 Sensors</div>
+      <div class="tele-grid">
+        <div class="tele-tile" id="tile-fire">
+          <div class="t-label">FIRE TEMP</div>
+          <div class="t-value" id="val-fire">--</div>
+          <div class="t-unit">°C  DS18B20</div>
+        </div>
+        <div class="tele-tile" id="tile-amb">
+          <div class="t-label">AMBIENT</div>
+          <div class="t-value" id="val-amb">--</div>
+          <div class="t-unit">°C  DHT22</div>
+        </div>
+        <div class="tele-tile" id="tile-hum">
+          <div class="t-label">HUMIDITY</div>
+          <div class="t-value" id="val-hum">--</div>
+          <div class="t-unit">%  DHT22</div>
+        </div>
+        <div class="tele-tile" id="tile-gas">
+          <div class="t-label">GAS LEVEL</div>
+          <div class="t-value" id="val-gas">--</div>
+          <div class="t-unit">ADC (0-4095)</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:14px">
+      <div class="panel-title">🚗 Movement</div>
+      <div class="movement-display">
+        <div class="movement-label">CURRENT ACTION</div>
+        <div class="movement-value" id="val-movement">IDLE</div>
+      </div>
+      <div class="auto-status">
+        <div class="status-tile">
+          <div class="s-label">SCAN ANGLE</div>
+          <div class="s-val" id="val-scanangle">90°</div>
+        </div>
+        <div class="status-tile">
+          <div class="s-label">PUMP</div>
+          <div class="s-val" id="val-pump-status" style="color:var(--dim)">OFF</div>
+        </div>
+        <div class="status-tile">
+          <div class="s-label">PUMP H-AIM</div>
+          <div class="s-val" id="val-servo-h">90°</div>
+        </div>
+        <div class="status-tile">
+          <div class="s-label">PUMP V-AIM</div>
+          <div class="s-val" id="val-servo-v">90°</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CENTER: Radar + Alerts -->
+  <div>
+    <div class="panel">
+      <div class="panel-title">🎯 Scan Radar</div>
+      <canvas id="radar-canvas" width="400" height="260"></canvas>
+    </div>
+
+    <div class="panel" style="margin-top:14px">
+      <div class="panel-title">⚡ Alert Log</div>
+      <div class="alert-log" id="alertLog">
+        <div class="alert-entry">
+          <span class="alert-time">--:--:--</span>
+          <span class="alert-msg info">Waiting for connection...</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT: Controls -->
+  <div>
+
+    <!-- AUTO mode info -->
+    <div class="panel" id="autoPanel">
+      <div class="panel-title">⚙ Auto Mode</div>
+      <p style="font-size:0.72rem;color:var(--dim);line-height:1.6">
+        Robot is scanning autonomously.<br/>
+        Scan servo steps <b style="color:var(--ember)">5° every 2s</b>.<br/>
+        Fire detected above <b style="color:var(--fire)">50°C</b>.<br/>
+        Gas alert above <b style="color:var(--warn)">ADC 2000</b>.<br/>
+        Pump activates automatically.
+      </p>
+      <div style="margin-top:12px">
+        <div class="pump-row">
+          <button class="pump-btn" id="auto-pump-on" onclick="sendPump('ON')">💧 PUMP ON</button>
+          <button class="pump-btn" id="auto-pump-off" onclick="sendPump('OFF')">✋ PUMP OFF</button>
+        </div>
+        <div class="aim-section">
+          <div class="panel-title" style="margin-top:6px">🎯 Pump Aim</div>
+          <div class="aim-row">
+            <span class="aim-label">H</span>
+            <input type="range" class="aim-slider" id="aim-h" min="0" max="180" value="90" oninput="sendAim()"/>
+            <span class="aim-val" id="aim-h-val">90°</span>
+          </div>
+          <div class="aim-row">
+            <span class="aim-label">V</span>
+            <input type="range" class="aim-slider" id="aim-v" min="0" max="180" value="90" oninput="sendAim()"/>
+            <span class="aim-val" id="aim-v-val">90°</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RC Remote -->
+    <div class="panel rc-panel" id="rcPanel">
+      <div class="panel-title">🕹 RC Remote</div>
+      <div class="dpad">
+        <div class="dpad-spacer"></div>
+        <button class="dpad-btn" onpointerdown="rcMove('FORWARD')" onpointerup="rcMove('STOP')" ontouchstart="rcMove('FORWARD')" ontouchend="rcMove('STOP')">▲</button>
+        <div class="dpad-spacer"></div>
+
+        <button class="dpad-btn" onpointerdown="rcMove('LEFT')" onpointerup="rcMove('STOP')" ontouchstart="rcMove('LEFT')" ontouchend="rcMove('STOP')">◀</button>
+        <button class="dpad-btn stop" onpointerdown="rcMove('STOP')">STOP</button>
+        <button class="dpad-btn" onpointerdown="rcMove('RIGHT')" onpointerup="rcMove('STOP')" ontouchstart="rcMove('RIGHT')" ontouchend="rcMove('STOP')">▶</button>
+
+        <div class="dpad-spacer"></div>
+        <button class="dpad-btn" onpointerdown="rcMove('BACKWARD')" onpointerup="rcMove('STOP')" ontouchstart="rcMove('BACKWARD')" ontouchend="rcMove('STOP')">▼</button>
+        <div class="dpad-spacer"></div>
+      </div>
+
+      <div class="pump-row">
+        <button class="pump-btn" id="pump-on-btn" onclick="sendPump('ON')">💧 PUMP ON</button>
+        <button class="pump-btn" id="pump-off-btn" onclick="sendPump('OFF')">✋ PUMP OFF</button>
+      </div>
+
+      <div class="aim-section">
+        <div class="panel-title">🎯 Pump Aim</div>
+        <div class="aim-row">
+          <span class="aim-label">H</span>
+          <input type="range" class="aim-slider" id="aim-h-rc" min="0" max="180" value="90" oninput="sendAimRC()"/>
+          <span class="aim-val" id="aim-h-rc-val">90°</span>
+        </div>
+        <div class="aim-row">
+          <span class="aim-label">V</span>
+          <input type="range" class="aim-slider" id="aim-v-rc" min="0" max="180" value="90" oninput="sendAimRC()"/>
+          <span class="aim-val" id="aim-v-rc-val">90°</span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ─── MQTT Setup ───────────────────────────────────────
+const BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+const CLIENT_ID = 'dashboard_' + Math.random().toString(16).substr(2, 8);
+
+const TOPICS = {
+  telemetry:   'firefighter/telemetry',
+  alert:       'firefighter/alert',
+  movement:    'firefighter/movement',
+  pump:        'firefighter/pump',
+  servoPos:    'firefighter/servo_position',
+  cmdMode:     'firefighter/cmd/mode',
+  cmdMove:     'firefighter/cmd/move',
+  cmdPump:     'firefighter/cmd/pump',
+  cmdPumpAim:  'firefighter/cmd/pump_aim',
+  status:      'firefighter/status',
+};
+
+let client;
+let currentMode = 'AUTO';
+let radarAngle  = 90;
+let fireAngleDetected = null;
+let pumpOn = false;
+
+function connectMQTT() {
+  client = mqtt.connect(BROKER, { clientId: CLIENT_ID, clean: true, reconnectPeriod: 3000 });
+
+  client.on('connect', () => {
+    setConnStatus(true);
+    Object.values([TOPICS.telemetry, TOPICS.alert, TOPICS.movement,
+                   TOPICS.pump, TOPICS.servoPos, TOPICS.status]).forEach(t => client.subscribe(t));
+    addAlert('info', 'Dashboard connected to MQTT broker');
+  });
+
+  client.on('error', (e) => { setConnStatus(false); addAlert('info', 'MQTT error: ' + e.message); });
+  client.on('close', () => { setConnStatus(false); });
+
+  client.on('message', (topic, payload) => {
+    const msg = payload.toString();
+    handleMessage(topic, msg);
+  });
+}
+
+function handleMessage(topic, msg) {
+  if (topic === TOPICS.telemetry) {
+    try {
+      const d = JSON.parse(msg);
+      updateTelemetry(d);
+    } catch(e) {}
+  }
+  if (topic === TOPICS.alert) {
+    try {
+      const d = JSON.parse(msg);
+      if (d.type === 'FIRE') {
+        addAlert('fire', `🔥 FIRE at ${d.angle}° | Temp: ${d.temp}°C`);
+        fireAngleDetected = d.angle;
+        triggerFireOverlay();
+      } else if (d.type === 'GAS') {
+        addAlert('gas', `⚠ GAS ALERT | ADC: ${d.value}`);
+      } else if (d.type === 'CLEAR') {
+        addAlert('ok', `✅ Fire cleared — resuming scan`);
+        fireAngleDetected = null;
+      } else {
+        addAlert('info', d.msg || msg);
+      }
+    } catch(e) { addAlert('info', msg); }
+  }
+  if (topic === TOPICS.movement) {
+    document.getElementById('val-movement').textContent = msg;
+  }
+  if (topic === TOPICS.pump) {
+    pumpOn = (msg === 'ON');
+    updatePumpUI(pumpOn);
+  }
+  if (topic === TOPICS.servoPos) {
+    try {
+      const d = JSON.parse(msg);
+      radarAngle = d.scan ?? radarAngle;
+      document.getElementById('val-scanangle').textContent = radarAngle + '°';
+      document.getElementById('val-servo-h').textContent = (d.h ?? '--') + '°';
+      document.getElementById('val-servo-v').textContent = (d.v ?? '--') + '°';
+      // sync aim sliders
+      if (d.h != null) {
+        document.getElementById('aim-h').value = d.h;
+        document.getElementById('aim-h-val').textContent = d.h + '°';
+        document.getElementById('aim-h-rc').value = d.h;
+        document.getElementById('aim-h-rc-val').textContent = d.h + '°';
+      }
+      if (d.v != null) {
+        document.getElementById('aim-v').value = d.v;
+        document.getElementById('aim-v-val').textContent = d.v + '°';
+        document.getElementById('aim-v-rc').value = d.v;
+        document.getElementById('aim-v-rc-val').textContent = d.v + '°';
+      }
+    } catch(e) {}
+  }
+  if (topic === TOPICS.status) {
+    addAlert('info', 'Robot status: ' + msg);
+  }
+}
+
+function updateTelemetry(d) {
+  const fireTemp = parseFloat(d.ds18_temp);
+  const el = document.getElementById('val-fire');
+  el.textContent = isNaN(fireTemp) ? '--' : fireTemp.toFixed(1);
+  const tile = document.getElementById('tile-fire');
+  if (!isNaN(fireTemp) && fireTemp >= 50) {
+    el.classList.add('hot'); tile.classList.add('alert');
+  } else {
+    el.classList.remove('hot'); tile.classList.remove('alert');
+  }
+
+  const ambTemp = parseFloat(d.dht_temp);
+  document.getElementById('val-amb').textContent = isNaN(ambTemp) ? '--' : ambTemp.toFixed(1);
+
+  const hum = parseFloat(d.dht_hum);
+  document.getElementById('val-hum').textContent = isNaN(hum) ? '--' : hum.toFixed(0);
+
+  const gas = parseInt(d.gas);
+  const gasEl = document.getElementById('val-gas');
+  gasEl.textContent = isNaN(gas) ? '--' : gas;
+  const gasTile = document.getElementById('tile-gas');
+  if (!isNaN(gas) && gas > 2000) {
+    gasTile.classList.add('warn');
+  } else {
+    gasTile.classList.remove('warn');
+  }
+
+  if (d.movement) document.getElementById('val-movement').textContent = d.movement;
+  if (d.scan_angle != null) {
+    radarAngle = parseInt(d.scan_angle);
+    document.getElementById('val-scanangle').textContent = radarAngle + '°';
+  }
+  pumpOn = d.pump === true || d.pump === 'true';
+  updatePumpUI(pumpOn);
+}
+
+function updatePumpUI(on) {
+  const statusEl = document.getElementById('val-pump-status');
+  statusEl.textContent = on ? 'ON' : 'OFF';
+  statusEl.style.color = on ? 'var(--fire)' : 'var(--dim)';
+  ['pump-on-btn','auto-pump-on'].forEach(id => {
+    const b = document.getElementById(id);
+    if (b) b.className = 'pump-btn' + (on ? ' active-on' : '');
+  });
+  ['pump-off-btn','auto-pump-off'].forEach(id => {
+    const b = document.getElementById(id);
+    if (b) b.className = 'pump-btn' + (!on ? ' active-off' : '');
+  });
+}
+
+// ─── UI Actions ───────────────────────────────────────
+function setMode(mode) {
+  currentMode = mode;
+  document.getElementById('btnAuto').className = 'mode-btn' + (mode==='AUTO' ? ' active' : '');
+  document.getElementById('btnRC').className   = 'mode-btn' + (mode==='RC'   ? ' active' : '');
+  document.getElementById('autoPanel').style.display = mode==='AUTO' ? 'block' : 'none';
+  document.getElementById('rcPanel').style.display   = mode==='RC'   ? 'block' : 'none';
+  document.getElementById('rcPanel').className = 'panel rc-panel' + (mode==='RC' ? ' visible' : '');
+  publish(TOPICS.cmdMode, mode);
+  addAlert('info', `Mode switched to ${mode}`);
+}
+
+function rcMove(dir) {
+  publish(TOPICS.cmdMove, dir);
+  document.getElementById('val-movement').textContent = dir;
+}
+
+function sendPump(state) {
+  publish(TOPICS.cmdPump, state);
+}
+
+function sendAim() {
+  const h = document.getElementById('aim-h').value;
+  const v = document.getElementById('aim-v').value;
+  document.getElementById('aim-h-val').textContent = h + '°';
+  document.getElementById('aim-v-val').textContent = v + '°';
+  publish(TOPICS.cmdPumpAim, JSON.stringify({h:parseInt(h), v:parseInt(v)}));
+}
+
+function sendAimRC() {
+  const h = document.getElementById('aim-h-rc').value;
+  const v = document.getElementById('aim-v-rc').value;
+  document.getElementById('aim-h-rc-val').textContent = h + '°';
+  document.getElementById('aim-v-rc-val').textContent = v + '°';
+  publish(TOPICS.cmdPumpAim, JSON.stringify({h:parseInt(h), v:parseInt(v)}));
+}
+
+function publish(topic, msg) {
+  if (client && client.connected) {
+    client.publish(topic, msg);
+  } else {
+    addAlert('info', 'Not connected — command not sent');
+  }
+}
+
+function setConnStatus(online) {
+  const dot = document.getElementById('mqttDot');
+  const lbl = document.getElementById('mqttStatus');
+  dot.className = 'status-dot' + (online ? ' online' : '');
+  lbl.textContent = online ? 'CONNECTED' : 'DISCONNECTED';
+}
+
+function addAlert(type, msg) {
+  const log = document.getElementById('alertLog');
+  const now = new Date().toLocaleTimeString('en-GB');
+  const entry = document.createElement('div');
+  entry.className = 'alert-entry';
+  entry.innerHTML = `<span class="alert-time">${now}</span><span class="alert-msg ${type}">${msg}</span>`;
+  log.prepend(entry);
+  // Keep max 60 entries
+  while (log.children.length > 60) log.removeChild(log.lastChild);
+}
+
+function triggerFireOverlay() {
+  const el = document.getElementById('fireOverlay');
+  el.style.display = 'block';
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = 'fireFlash 0.5s ease-in-out 4';
+  setTimeout(() => el.style.display = 'none', 2200);
+}
+
+// ─── Radar Canvas ─────────────────────────────────────
+const radarCanvas = document.getElementById('radar-canvas');
+const ctx = radarCanvas.getContext('2d');
+let radarTrail = []; // [{angle, temp}]
+
+function drawRadar() {
+  const W = radarCanvas.width;
+  const H = radarCanvas.height;
+  const cx = W / 2;
+  const cy = H * 0.9;
+  const R  = H * 0.85;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Background
+  ctx.fillStyle = '#0a0f1a';
+  ctx.fillRect(0, 0, W, H);
+
+  // Grid arcs
+  [0.33, 0.66, 1.0].forEach(f => {
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * f, Math.PI, 2 * Math.PI);
+    ctx.strokeStyle = 'rgba(42,53,80,0.7)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // Range label
+    ctx.fillStyle = 'rgba(90,106,138,0.8)';
+    ctx.font = '9px Share Tech Mono';
+    ctx.fillText(Math.round(f * 100) + '%', cx + R * f + 2, cy - 3);
+  });
+
+  // Grid spokes every 30°
+  for (let a = 0; a <= 180; a += 30) {
+    const rad = (a * Math.PI) / 180;
+    const x = cx - R * Math.cos(rad);
+    const y = cy - R * Math.sin(rad);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(x, y);
+    ctx.strokeStyle = 'rgba(42,53,80,0.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // Angle label
+    const lx = cx - (R + 14) * Math.cos(rad);
+    const ly = cy - (R + 14) * Math.sin(rad);
+    ctx.fillStyle = '#5a6a8a';
+    ctx.font = '8px Share Tech Mono';
+    ctx.textAlign = 'center';
+    ctx.fillText(a + '°', lx, ly + 3);
+  }
+  ctx.textAlign = 'left';
+
+  // Trail (past scan positions)
+  radarTrail.forEach((pt, i) => {
+    const alpha = 0.08 + 0.25 * (i / radarTrail.length);
+    const rad = (pt.angle * Math.PI) / 180;
+    const x = cx - R * Math.cos(rad);
+    const y = cy - R * Math.sin(rad);
+    ctx.beginPath();
+    ctx.arc(x, y, 3, 0, 2 * Math.PI);
+    ctx.fillStyle = `rgba(255,100,0,${alpha})`;
+    ctx.fill();
+  });
+
+  // Fire marker
+  if (fireAngleDetected != null) {
+    const frad = (fireAngleDetected * Math.PI) / 180;
+    const fx = cx - R * 0.85 * Math.cos(frad);
+    const fy = cy - R * 0.85 * Math.sin(frad);
+    ctx.beginPath();
+    ctx.arc(fx, fy, 8, 0, 2 * Math.PI);
+    ctx.fillStyle = 'rgba(255,69,0,0.3)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(fx, fy, 5, 0, 2 * Math.PI);
+    ctx.fillStyle = '#ff4500';
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 8px Share Tech Mono';
+    ctx.textAlign = 'center';
+    ctx.fillText('🔥', fx, fy - 12);
+    ctx.textAlign = 'left';
+  }
+
+  // Current scan beam
+  const rad = (radarAngle * Math.PI) / 180;
+  const bx = cx - R * Math.cos(rad);
+  const by = cy - R * Math.sin(rad);
+
+  // Beam glow
+  const grad = ctx.createLinearGradient(cx, cy, bx, by);
+  grad.addColorStop(0, 'rgba(255,69,0,0.0)');
+  grad.addColorStop(1, 'rgba(255,165,0,0.6)');
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(bx, by);
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Beam tip dot
+  ctx.beginPath();
+  ctx.arc(bx, by, 5, 0, 2 * Math.PI);
+  ctx.fillStyle = '#ffa500';
+  ctx.shadowColor = '#ffa500';
+  ctx.shadowBlur = 12;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Angle readout
+  ctx.fillStyle = '#ff6a00';
+  ctx.font = 'bold 11px Orbitron, monospace';
+  ctx.fillText(radarAngle + '°', cx - 14, cy + 18);
+}
+
+// Animate radar
+let lastTrailAngle = -999;
+function radarLoop() {
+  if (Math.abs(radarAngle - lastTrailAngle) >= 5) {
+    radarTrail.push({ angle: radarAngle });
+    if (radarTrail.length > 36) radarTrail.shift();
+    lastTrailAngle = radarAngle;
+  }
+  drawRadar();
+  requestAnimationFrame(radarLoop);
+}
+
+// ─── Keyboard RC Support ──────────────────────────────
+const keyMap = {
+  'ArrowUp':'FORWARD','ArrowDown':'BACKWARD',
+  'ArrowLeft':'LEFT','ArrowRight':'RIGHT',
+  ' ':'STOP', 'w':'FORWARD', 's':'BACKWARD',
+  'a':'LEFT', 'd':'RIGHT'
+};
+let heldKey = null;
+document.addEventListener('keydown', e => {
+  const dir = keyMap[e.key];
+  if (dir && currentMode === 'RC' && heldKey !== dir) {
+    heldKey = dir;
+    rcMove(dir);
+    e.preventDefault();
+  }
+});
+document.addEventListener('keyup', e => {
+  const dir = keyMap[e.key];
+  if (dir && currentMode === 'RC') {
+    heldKey = null;
+    rcMove('STOP');
+  }
+});
+
+// ─── Init ─────────────────────────────────────────────
+setMode('AUTO');
+connectMQTT();
+radarLoop();
+</script>
+</body>
+</html>
